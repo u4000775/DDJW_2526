@@ -1,127 +1,171 @@
-const resources = ['../resources/cb.png', '../resources/co.png',
-                '../resources/sb.png', '../resources/so.png',
-                '../resources/tb.png', '../resources/to.png'];
-const back = '../resources/back.png';
+import { setValue, clickOn, clickOff } from './game.js';
+import { CARD_URLS } from './cards.js';
 
-const StateCard = Object.freeze({
-  DISABLE: 0,
-  ENABLE: 1,
-  DONE: 2
-});
+const resources = [
+    CARD_URLS['cb'], CARD_URLS['co'],
+    CARD_URLS['sb'], CARD_URLS['so'],
+    CARD_URLS['tb'], CARD_URLS['to']
+];
+const back = CARD_URLS['back'];
 
-var game = {
-    items: [],
-    states: [],
-    setValue: null,
-    ready: 0,
-    lastCard: null,
-    score: 200,
-    pairs: 2,
-    goBack: function(idx){
-        this.setValue && this.setValue[idx](back);
-        this.states[idx] = StateCard.ENABLE;
-    },
-    goFront: function(idx){
-        this.setValue && this.setValue[idx](this.items[idx]);
-        this.states[idx] = StateCard.DISABLE;
-    },
-    select: function(){
-        if (sessionStorage.load){ // Carreguem partida
-            let toLoad = JSON.parse(sessionStorage.load);
-            this.items = toLoad.items;
-            this.states = toLoad.states;
-            this.lastCard = toLoad.lastCard;
-            this.score = toLoad.score;
-            this.pairs = toLoad.pairs;
-        }
-        else{ // Nova partida
-            this.items = resources.slice();          
-            shuffe(this.items);                      
-            this.items = this.items.slice(0, this.pairs); 
-            this.items = this.items.concat(this.items);        
-            shuffe(this.items);
-            this.states = new Array(this.items.length);
-        }
-    },
-    start: function(){
-        this.items.forEach((_,indx)=>{
-            if (this.states[indx] === StateCard.DISABLE ||
-                this.states[indx] === StateCard.DONE){
-                this.ready++;
-            }
-            else{
-                setTimeout(()=>{
-                    this.ready++;
-                    this.goBack(indx);
-                }, 1000 + 100 * indx);
-            }
+export const items = [];
+
+export var game = {
+    ready: 0, flippedCards: [], score: 200, matchesLeft: 0,
+    groupSize: 2, penalty: 25, mode: 1, level: 1, alias: 'Jugador', totalScore: 0
+};
+
+function shuffle(arr) { arr.sort(() => Math.random() - 0.5); }
+
+function getMode2Config(level) {
+    let nc, gs, pen;
+    if (level <= 5) {
+        nc = Math.min(4 + (level - 1) * 2, 12);
+        gs = 2; pen = 10 + (level - 1) * 5;
+    } else if (level <= 10) {
+        nc = 12; gs = level <= 8 ? 2 : 3;
+        pen = 30 + (level - 5) * 10;
+    } else {
+        nc = 12; gs = level <= 13 ? 3 : 4;
+        pen = 80 + (level - 10) * 15;
+    }
+    return { numCards: nc, groupSize: gs, penalty: pen };
+}
+
+export function selectCards() {
+    const config = JSON.parse(localStorage.getItem('memoryConfig') || '{}');
+    game.mode = config.mode || 1;
+    game.level = config.level || 1;
+    game.alias = config.alias || 'Jugador';
+    game.totalScore = config.score || 0;
+
+    let nc, gs, pen;
+    if (game.mode === 2) {
+        const cfg = getMode2Config(game.level);
+        nc = cfg.numCards; gs = cfg.groupSize; pen = cfg.penalty;
+    } else {
+        nc = config.numCards || 6; gs = config.groupSize || 2; pen = config.penalty || 25;
+    }
+
+    // Mai podem tenir més cartes úniques que els resources disponibles (6)
+    nc = Math.min(nc, resources.length);
+
+    game.groupSize = gs; game.penalty = pen; game.matchesLeft = nc;
+    game.score = 200 + (game.mode === 2 ? (game.level - 1) * 50 : 0);
+
+    let pool = resources.slice();
+    shuffle(pool);
+    pool = pool.slice(0, nc);
+
+    let deck = [];
+    for (let i = 0; i < gs; i++) deck = deck.concat(pool);
+    shuffle(deck);
+
+    items.length = 0;
+    deck.forEach(c => items.push(c));
+}
+
+export function startGame() {
+    updateHUD();
+    game.ready = 0; game.flippedCards = [];
+    items.forEach((_, idx) => { setValue(idx, items[idx]); clickOff(idx); });
+    setTimeout(() => {
+        items.forEach((_, idx) => {
+            setTimeout(() => { game.ready++; setValue(idx, back); clickOn(idx); }, 100 * idx);
         });
-    },
-    click: function(indx){
-        if (this.states[indx] !== StateCard.ENABLE || this.ready < this.items.length) return;
-        this.goFront(indx);
-        if (this.lastCard === null) this.lastCard = indx; // Primera carta clicada
-        else{ // Teníem carta prèvia
-            if (this.items[this.lastCard] === this.items[indx]){
-                this.pairs--;
-                this.states[this.lastCard] = this.states[indx] = StateCard.DONE;
-                if (this.pairs <= 0){
-                    alert(`Has guanyat amb ${this.score} punts!!!!`);
-                    window.location.assign("../");
-                }
-            }
-            else {
-                this.goBack(indx);
-                this.goBack(this.lastCard);
-                this.score -= 25;
-                if (this.score <= 0){
-                    alert ("Has perdut");
-                    window.location.assign("../");
-                }
-            }
-            this.lastCard = null;
-        }
-    },
-    save: function(){
-        let to_save = JSON.stringify({
-            items: this.items,
-            states: this.states,
-            lastCard: this.lastCard,
-            score: this.score,
-            pairs: this.pairs
-        });
-        let ret = false;
-        fetch('../php/save.php', {
-            method: "POST",
-            body: to_save,
-            headers: {"Content-type": "application/json; charset=UTF-8"}
-        })
-        .then(response => ret = JSON.parse(response))
-        .catch (err => console.error(err));
+    }, 1500);
+}
 
-        if (!ret) {
-            console.warn("La partida s'ha guardat en local.");
-            localStorage.save = to_save;
+export function clickCard(indx) {
+    if (game.ready < items.length || game.flippedCards.includes(indx)) return;
+    setValue(indx, items[indx]); clickOff(indx);
+    game.flippedCards.push(indx);
+
+    if (game.flippedCards.length === game.groupSize) {
+        const tipus = items[game.flippedCards[0]];
+        if (game.flippedCards.every(id => items[id] === tipus)) {
+            game.matchesLeft--;
+            updateHUD();
+            if (game.matchesLeft <= 0) setTimeout(onLevelWin, 500);
+            game.flippedCards = [];
+        } else {
+            game.ready = 0;
+            setTimeout(() => {
+                game.flippedCards.forEach(id => { setValue(id, back); clickOn(id); });
+                game.ready = items.length; game.flippedCards = [];
+            }, 1000);
+            game.score -= game.penalty;
+            if (game.score < 0) game.score = 0;
+            updateHUD();
+            if (game.score <= 0) setTimeout(onGameOver, 500);
         }
-        window.location.assign("../");
     }
 }
 
-function shuffe(arr){
-    arr.sort(function () {return Math.random() - 0.5});
+function onLevelWin() {
+    if (game.mode === 1) {
+        alert(`Victòria! Has guanyat amb ${game.score} punts!`); 
+        window.location.assign('../');
+    } else {
+        game.totalScore += game.score;
+        saveToRanking(game.alias, game.totalScore, game.level);
+        alert(`Nivell ${game.level} superat! +${game.score} punts\nTotal: ${game.totalScore}`);
+        let config = JSON.parse(localStorage.getItem('memoryConfig'));
+        config.level++; config.score = game.totalScore;
+        localStorage.setItem('memoryConfig', JSON.stringify(config));
+        window.location.reload();
+    }
 }
 
-export var gameItems;
-export function selectCards() { 
-    game.select();
-    gameItems = game.items;
+function onGameOver() {
+    const finalScore = game.totalScore + game.score;
+    if (game.mode === 2) {
+        saveToRanking(game.alias, finalScore, game.level);
+        alert(`Has perdut al nivell ${game.level}!\nPuntuació total: ${finalScore} punts`);
+    } else {
+        alert('Has perdut!');
+    }
+    window.location.assign('../');
 }
-export function clickCard(indx){ game.click(indx); }
-export function startGame(){ game.start(); }
-export function initCard(callback) { 
-    if (!game.setValue) game.setValue = [];
-    game.setValue.push(callback); 
+
+function saveToRanking(alias, score, level) {
+    let ranking = JSON.parse(localStorage.getItem('memoryRanking') || '[]');
+    const existing = ranking.findIndex(e => e.alias === alias);
+    const entry = { alias, score, level, date: new Date().toLocaleDateString('ca-ES') };
+
+    if (existing >= 0) {
+        if (score > ranking[existing].score) ranking[existing] = entry;
+    } else {
+        ranking.push(entry);
+    }
+    ranking.sort((a, b) => b.score - a.score);
+    localStorage.setItem('memoryRanking', JSON.stringify(ranking.slice(0, 10)));
 }
-export function saveGame(){
-    game.save();
+
+export function saveCurrentGame() {
+    const config = JSON.parse(localStorage.getItem('memoryConfig') || '{}');
+    const saves = JSON.parse(localStorage.getItem('memorySaves') || '[]');
+    const saveData = { ...config, score: game.totalScore + game.score, level: game.level, date: new Date().toLocaleDateString('ca-ES'), isNew: false };
+    
+    const idx = saves.findIndex(s => s.alias === saveData.alias && s.mode === saveData.mode);
+    if (idx >= 0) saves[idx] = saveData;
+    else saves.push(saveData);
+
+    localStorage.setItem('memorySaves', JSON.stringify(saves));
+    if (game.mode === 2) saveToRanking(game.alias, saveData.score, game.level);
+    alert('Partida guardada!');
+}
+
+export function quitGame() {
+    if (game.mode === 2 && game.totalScore + game.score > 0) {
+        saveToRanking(game.alias, game.totalScore + game.score, game.level);
+    }
+    window.location.assign('../');
+}
+
+function updateHUD() {
+    const scoreEl = document.getElementById('score-display');
+    const levelEl = document.getElementById('level-display');
+    if (scoreEl) scoreEl.innerText = `Punts: ${game.score}`;
+    if (levelEl) levelEl.innerText = game.mode === 2 ? `Nivell: ${game.level} | Total: ${game.totalScore}` : '';
 }
